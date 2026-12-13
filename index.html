@@ -51,6 +51,10 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .payment-summary .metric strong{font-size:18px}
 .notice{color:var(--warn);font-size:13px}
 .badtxt{color:var(--bad)!important}.oktxt{color:var(--mint)}
+#posBox{border:1px solid var(--mint);background:rgba(120,200,160,.10);color:inherit;border-radius:10px;padding:10px 12px;margin:0 0 12px;font-size:14px;line-height:1.6}
+#posBox .ph{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}#posBox .ph b{font-size:16px}
+#posBox .pw{color:var(--bad);margin-top:4px}#posBox button{margin-top:6px}
+input.posdiff{outline:2px solid var(--bad);outline-offset:-2px}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;background:var(--p);padding:6px;border-radius:14px;margin:18px 0}
 .tabs button{flex:1 1 90px}
 .tab{background:none;color:var(--muted)}
@@ -184,6 +188,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
  </div>
  <div class="panel">
   <h3>收银汇总</h3>
+  <div id="posBox" class="hide"></div>
   <div class="grid head"><span></span><span>金额（日元）</span><span>笔数</span></div>
   <div id="pay"></div>
   <div class="metrics" style="margin-top:12px">
@@ -639,6 +644,7 @@ function calc(){
    '早番の記録：売上 '+yen(mt)+'（うち現金 '+yen(mc)+'）、支出 '+yen(me)+'、早番の引き継ぎ金額 '+yen(num(shiftOutVal()))+'。遅番は【1日全体】の売上合計（レジの1日合計）と1日分の支出を入力してください。支出欄には早番の支出が入っているので、遅番の支出は下に追加してください。'+(dayEntered?'入力した1日の売上から、遅番分の売上 = '+yen(eveT)+' です。':''),
    'Morning recorded: sales '+yen(mt)+' (cash '+yen(mc)+'), expenses '+yen(me)+', handover amount '+yen(num(shiftOutVal()))+'. Evening shift: enter the FULL-DAY sales totals (the register\'s day total) and all expenses for the day. The expense list already includes the morning\'s expenses; add the evening\'s below.'+(dayEntered?' Based on your full-day sales, the evening shift\'s own sales = '+yen(eveT)+'.':'')));
  }else $('openSum').textContent='';
+ renderPos();
  return {a:a,c:c,total:t,expected:ex,base:base,expense:et,cashExpense:ce};
 }
 function shiftOutVal(){return $('shOut').value}
@@ -1662,6 +1668,7 @@ async function sessionReady(user,expectedRole){
  showApp(true);$('status').textContent='云端已连接';
  resetForm();
  await loadCloud();
+ fetchPos();
  if(currentProfile.role==='admin'){await adminPanel();showView('月报')}else showView('录入');
 }
 async function doLogout(){
@@ -1672,6 +1679,66 @@ async function doLogout(){
 function showRecovery(){
  isRecovery=true;showApp(false);$('login').classList.add('hide');$('recoveryPanel').classList.remove('hide');$('status').textContent='设置新密码';
 }
+
+/* ---------- 收款机（来付通）自动日结 ----------
+   收款电脑每几分钟把当天到现在的汇总写进 pos_daily。这里读出来：
+   ① 金额都还空着就自动填入（营业中跟着更新，店长改过的不动）；② 和手填的不一致标红；③ 收银机合计填进「小票实收」做核对。 */
+var posDay=null,posAt=null,posTable=null,posKey='',posAuto=null;
+async function fetchPos(){
+ if(!currentUser||posTable===false)return;
+ var d=$('date').value,b=$('branch').value;if(!d||!b)return;
+ var k=d+'|'+b;if(k!==posKey){posDay=null;posAt=null;posAuto=null;posKey=k;renderPos()}
+ try{
+  var r=await client.from('pos_daily').select('data,updated_at').eq('business_date',d).eq('branch',b).maybeSingle();
+  if(r.error){if(/pos_daily|schema cache|does not exist|relation/i.test(r.error.message||''))posTable=false;renderPos();return}
+  posTable=true;
+  if(k!==posKey)return;
+  posDay=r.data?(r.data.data||null):null;posAt=r.data?r.data.updated_at:null;
+  autoFillPos(false);calc();
+ }catch(e){}
+}
+function posVals(){
+ if(!posDay)return null;
+ var p=posDay.payments||{},c=posDay.counts||{};
+ return {a:methods.map(function(m){return num(p[m.key])}),c:methods.map(function(m){return num(c[m.key])}),r:num(posDay.receipt)};
+}
+function formVals(){return {a:methods.map(function(_,i){return $('a'+i).value}),c:methods.map(function(_,i){return $('c'+i).value}),r:$('receipt').value}}
+function autoFillPos(force){
+ var v=posVals();if(!v||isLocked())return;
+ if(!force&&dayRecord()&&!dayOpen())return; /* 已保存的日子只对照、不自动改 */
+ var f=formVals(),o=posAuto;
+ /* 每个格子单独判断：空着、或者还是上次自动填的数字（店长没改过）才跟着更新；按钮强制全部填 */
+ function follow(cur,last){return force||cur===''||(o&&String(cur)===String(last==null?'':last))}
+ methods.forEach(function(m,i){
+  if(follow(f.a[i],o&&o.a[i]))$('a'+i).value=v.a[i]||'';
+  if(follow(f.c[i],o&&o.c[i]))$('c'+i).value=v.c[i]||'';
+  if(m.active===false&&(v.a[i]||v.c[i])){var row=document.querySelector('[data-pay-row="'+i+'"]');if(row)row.classList.remove('hide')}
+ });
+ if(follow(f.r,o&&o.r))$('receipt').value=v.r||'';
+ posAuto={a:v.a.map(function(x){return x||''}),c:v.c.map(function(x){return x||''}),r:v.r||''};
+}
+function posTime(t){if(!t)return '—';var d=new Date(t);return isNaN(d)?String(t).slice(11,16):pad(d.getHours())+':'+pad(d.getMinutes())}
+function renderPos(){
+ var box=$('posBox');if(!box)return;
+ methods.forEach(function(_,i){var el=$('a'+i);if(el)el.classList.remove('posdiff')});
+ if(posTable!==true){box.classList.add('hide');return}
+ box.classList.remove('hide');
+ if(!posDay){box.innerHTML='<div class="ph">'+esc(L('收款机（来付通）：这一天还没有自动数据','レジ（来付通）：この日の自動データはまだありません','Register (Coolroid): no automatic data for this day yet'))+'</div>';return}
+ var v=posVals(),bad=[];
+ methods.forEach(function(m,i){
+  var el=$('a'+i);if(!el||el.value==='')return;
+  var d=num(el.value)-v.a[i];if(d!==0){el.classList.add('posdiff');bad.push(m.name+' '+(d>0?'+':'')+yen(d))}
+ });
+ var um=posDay.unmapped||{},umk=Object.keys(um);
+ var fin=!!posDay.final;
+ box.innerHTML='<div class="ph"><span>'+esc(L('收款机（来付通）自动数据','レジ（来付通）自動データ','Register (Coolroid) data'))+'</span><b>'+yen(v.r)+'</b><span>'+num(posDay.orders)+' '+esc(L('单','件','orders'))+'</span>'+
+  '<span>'+esc(fin?L('已结束（最终数）','締め済み（確定）','Closed (final)'):L('营业中，更新于 ','営業中・更新 ','Open, updated ')+posTime(posAt))+'</span>'+
+  (posDay.LINE券次数?'<span>LINE券 '+num(posDay.LINE券次数)+'</span>':'')+'</div>'+
+  (umk.length?'<div class="pw">⚠ '+esc(L('这些付款方式管理系统里没有，没算进上面：','管理システムにない支払方法（上に含まれていません）：','Not mapped: '))+umk.map(function(k){return esc(k)+' '+yen(um[k])}).join('、')+'</div>':'')+
+  (bad.length?'<div class="pw">⚠ '+esc(L('和收款机不一致：','レジと不一致：','Differs from register: '))+esc(bad.join('、'))+'</div>':'')+
+  (isLocked()?'':'<button type="button" class="secondary" id="posFill">'+esc(L('用收款机数字填入','レジの数字で入力','Fill from register'))+'</button>');
+}
+setInterval(function(){if(currentUser&&!$('录入').classList.contains('hide'))fetchPos()},60000);
 
 /* ---------- 事件绑定 ---------- */
 document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){showView(b.dataset.v)}});
@@ -1695,8 +1762,9 @@ $('paymentSummary').addEventListener('click',function(e){
  $('itemSel').value=c.dataset.item;renderItemDetail(getFiltered());
  if($('itemSel').scrollIntoView)$('itemSel').scrollIntoView({behavior:'smooth',block:'center'});
 });
-$('date').addEventListener('change',function(){loadDayIfExists();autoOpening();calc()});
-$('branch').addEventListener('change',function(){$('branchLabel').textContent=$('branch').value;renderMini();loadDayIfExists();autoOpening();calc()});
+$('date').addEventListener('change',function(){loadDayIfExists();autoOpening();calc();fetchPos()});
+$('posBox').addEventListener('click',function(e){if(e.target&&e.target.id==='posFill'){autoFillPos(true);calc()}});
+$('branch').addEventListener('change',function(){$('branchLabel').textContent=$('branch').value;renderMini();loadDayIfExists();autoOpening();calc();fetchPos()});
 $('shUseTotal').onclick=function(){if(!denomEntered())return alert('请先在上面按面额填写枚数');var t=denomTotal();if($('shOut').value==='')$('shOut').value=t;else $('shIn').value=t;calc()};
 $('useOpening').onclick=function(){var p=prevClosing();if(!p)return alert('没有找到前一日的“实际清点”记录');$('opening').value=num(p.counted);openingAuto=true;calc()};
 $('addExpense').onclick=function(){var rows=readExpenseRowsRaw();rows.push({title:'',amount:0});renderExpenseRows(rows)};
