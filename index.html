@@ -197,6 +197,8 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
  <button class="tab hide" data-v="管理" id="manageTab">管理后台</button>
 </nav>
 
+<p id="purgeNote" class="notice hide noprint" role="status"></p>
+
 <!-- ========== 各店实时（只有管理员） ========== -->
 <section class="view hide" id="实时">
  <div class="panel">
@@ -1638,6 +1640,13 @@ async function saveAllowEdit(){
  allowStaffEdit=v;$('allowEditMsg').textContent=v?'已开启：店长可以修改已保存的营业记录':'已关闭：店长保存后不能再修改';
 }
 
+/* ---------- 每月清空提醒：10 号前结完账，11 号凌晨清空上个月（数据库自动做） ---------- */
+function purgeNote(d){
+ var last=d.getMonth()===0?12:d.getMonth(),on=d.getDate()<=10;
+ $('purgeNote').classList.toggle('hide',!on);
+ if(on)$('purgeNote').textContent=last+' 月的账请在 '+(d.getMonth()+1)+' 月 10 日前结完。过了 10 日，'+last+' 月的营业、对账和考勤记录会全部清空，不能恢复；需要留底请先到「导出」保存。';
+}
+
 /* ---------- 各店实时（只有管理员；数据库函数也只放行管理员） ---------- */
 var lvReq=null,lvSeq=0,lvDay='',lvTimer=null,lvPrompt=null;
 function lvShow(rows,done){
@@ -1694,7 +1703,7 @@ function lvInstallHint(){
  $('lvInstall').classList.toggle('hide',on);if(on)return;
  $('lvInstallBtn').classList.toggle('hide',!lvPrompt);
  var ua=navigator.userAgent,ios=/iPhone|iPad/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
- $('lvInstallText').textContent=lvPrompt?'装好后从桌面图标打开，不用再找网页。':ios?'用 Safari 打开，点「分享」→「添加到主屏幕」。':
+ $('lvInstallText').textContent=lvPrompt?'装好后从桌面图标打开，不用再找网页。':ios?'用 Safari 打开，点「共享」→「添加到主屏幕」。':
   /Android/.test(ua)?'用 Chrome 打开，点右上角菜单 →「添加到主屏幕」。':
   /Macintosh/.test(ua)&&!/Chrome/.test(ua)?'Safari 上方菜单「文件」→「添加到程序坞」。':'用 Chrome 或 Edge 打开，点地址栏右边的安装图标。';
 }
@@ -1712,7 +1721,7 @@ if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceW
 
 /* ---------- 登录 / 会话 ---------- */
 function showApp(on){
- $('tabs').classList.toggle('hide',!on);$('accountBar').classList.toggle('hide',!on);$('login').classList.toggle('hide',on);
+ if(!on)$('purgeNote').classList.add('hide');$('tabs').classList.toggle('hide',!on);$('accountBar').classList.toggle('hide',!on);$('login').classList.toggle('hide',on);
  if(!on)document.querySelectorAll('.view').forEach(function(v){v.classList.add('hide')});
 }
 function showView(name){
@@ -1753,7 +1762,7 @@ async function sessionReady(user,expectedRole){
  currentProfile=p.data;
  await refreshBranches();await refreshPaymentConfig();await refreshAllowEdit();await loadMembers();
  applyRoleUI(user);
- showApp(true);$('status').textContent='云端已连接';
+ showApp(true);$('status').textContent='云端已连接';purgeNote(new Date());
  resetForm();
  await loadCloud();
  fetchPos();
