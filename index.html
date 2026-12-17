@@ -206,7 +206,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
   <div class="live-days"><button class="secondary" type="button" data-ld="0">今天</button><button class="secondary" type="button" data-ld="1">昨天</button><input id="lvDate" type="date" aria-label="看某一天"></div>
   <div class="metric" style="margin-top:12px"><small id="lvTotalLabel">各店合计</small><strong id="lvTotal">—</strong><small id="lvState" role="status"></small></div>
   <div id="lvList"></div>
-  <p class="notice">打开时各店收款电脑当场报一次合计，看完就删，平时不上传。</p>
+  <p class="notice">打开时各店收款电脑当场报合计，看完就删，平时不上传。看「今天」会自动更新，15 分钟后暂停。</p>
  </div>
  <div class="panel hide" id="lvInstall"><h3>放到桌面</h3><p id="lvInstallText" class="muted"></p><button id="lvInstallBtn" class="hide" type="button">安装到桌面</button></div>
 </section>
@@ -1650,22 +1650,26 @@ function purgeNote(d){
 }
 
 /* ---------- 各店实时（只有管理员；数据库函数也只放行管理员） ---------- */
-var lvReq=null,lvSeq=0,lvDay='',lvTimer=null,lvPrompt=null;
-function lvShow(rows,done){
- var sumv=0,n=0,wait=0;
+var lvReq=null,lvSeq=0,lvDay='',lvTimer=null,lvPrompt=null,lvUntil=0,lvOk={};
+/* 看「今天」时自动更新：上一次拿到数字后隔 3 秒再问。15 分钟没点过就停，省流量。quiet = 自动更新，等待时不清掉旧数字 */
+function lvShow(rows,done,quiet){
+ var sumv=0,n=0,wait=0,open={};
+ if(quiet&&!done&&rows.some(function(r){return !r.data&&lvOk[r.branch]}))return 1;
+ document.querySelectorAll('#lvList details[open] strong').forEach(function(e){open[e.textContent]=1});
+ lvOk={};rows.forEach(function(r){if(r.data&&!r.data['错误'])lvOk[r.branch]=1});
  rows.sort(function(x,y){return (y.data?2:y.last_seen?1:0)-(x.data?2:x.last_seen?1:0)});
  $('lvList').innerHTML=rows.map(function(r){
   var d=r.data;
   if(d&&!d['错误']){
    sumv+=num(d['营业额']);n++;
-   return '<details class="live-shop"><summary><span><strong>'+esc(r.branch)+'</strong><small>'+num(d['单数'])+' 单 · '+esc(String(d['读取时间']||'').slice(11,16))+'</small></span><span class="big">'+yen(d['营业额'])+'</span></summary><div class="dt">'+
+   return '<details class="live-shop"'+(open[r.branch]?' open':'')+'><summary><span><strong>'+esc(r.branch)+'</strong><small>'+num(d['单数'])+' 单 · '+esc(String(d['读取时间']||'').slice(11,16))+'</small></span><span class="big">'+yen(d['营业额'])+'</span></summary><div class="dt">'+
     (d['付款方式']||[]).map(function(p){return '<div><span>'+esc(p[0])+'</span><span>'+yen(p[1])+'</span></div>'}).join('')+
     '<div><small>堂食 '+num(d['堂食单数'])+' 单 · 外带 '+num(d['外带单数'])+' 单 · 外卖 '+num(d['外卖单数'])+' 单</small></div></div></details>';
   }
   var t;
   if(d)t='读来付通出错，稍后再刷新';
   else if(!r.last_seen)t='还没装读取程序';
-  else if(done)t='没有回应，收款电脑没开机或没连网';
+  else if(done||quiet)t='没有回应，收款电脑没开机或没连网';
   else{t='正在问店里…';wait++}
   return '<div class="live-shop"><div class="row"><span><strong>'+esc(r.branch)+'</strong><small>'+t+'</small></span><span class="muted">—</span></div></div>';
  }).join('');
@@ -1674,12 +1678,12 @@ function lvShow(rows,done){
  return wait;
 }
 function lvDrop(req){return client.rpc('live_done',{p_req:req}).then(function(){},function(){})}
-async function liveStart(){
+async function liveStart(quiet){
  if(!currentProfile||currentProfile.role!=='admin')return;
- liveStop();
+ if(quiet)clearTimeout(lvTimer);else{liveStop();lvUntil=Date.now()+900000}
  var seq=++lvSeq,t0=Date.now();
  document.querySelectorAll('[data-ld]').forEach(function(b){b.classList.toggle('on',b.dataset.ld==='0'?!lvDay:lvDay===lvAgo(1))});
- $('lvState').textContent='正在问各店，最多约一分半钟…';$('lvTotal').textContent='—';$('lvList').innerHTML='';lvInstallHint();
+ if(!quiet){$('lvState').textContent='正在问各店，最多约一分半钟…';$('lvTotal').textContent='—';$('lvList').innerHTML='';lvInstallHint()}
  var a=await client.rpc('live_ask',{p_day:lvDay||null});
  if(a.error){if(seq===lvSeq)$('lvState').textContent=a.error.code==='PGRST202'?'这个功能还没开通':'没连上，请再刷新一次';return}
  var req=a.data;
@@ -1688,11 +1692,13 @@ async function liveStart(){
  (async function poll(){
   var g=await client.rpc('live_get',{p_req:req});
   if(seq!==lvSeq)return;
-  var late=Date.now()-t0>100000;
+  var late=Date.now()-t0>(quiet?20000:100000);
   if(g.error){if(late){$('lvState').textContent='没连上，请再刷新一次';lvReq=null;lvDrop(req)}else lvTimer=setTimeout(poll,3000);return}
-  if(lvShow(g.data||[],late)&&!late){lvTimer=setTimeout(poll,2500);return}
-  $('lvState').textContent=pad(new Date().getHours())+':'+pad(new Date().getMinutes())+' 的数字';
-  lvReq=null;lvDrop(req);
+  if(lvShow(g.data||[],late,quiet)&&!late){lvTimer=setTimeout(poll,2500);return}
+  var now=pad(new Date().getHours())+':'+pad(new Date().getMinutes())+':'+pad(new Date().getSeconds()),go=!lvDay&&Object.keys(lvOk).length>0,on=go&&Date.now()<lvUntil;
+  $('lvState').textContent=!Object.keys(lvOk).length?now+' 没有拿到数字，可以再点「刷新」':now+' 的数字'+(on?'，自动更新中':go?'，已暂停更新，点「刷新」继续':'');
+  lvReq=null;await lvDrop(req);
+  if(on&&seq===lvSeq)lvTimer=setTimeout(function(){liveStart(true)},3000);
  })();
 }
 function liveStop(){
@@ -1740,7 +1746,7 @@ function setLoginRole(role){
 }
 function applyRoleUI(user){
  var admin=currentProfile.role==='admin';
- $('manageTab').classList.toggle('hide',!admin);$('entryTab').classList.toggle('hide',admin);
+ $('manageTab').classList.toggle('hide',!admin);$('liveTab').classList.toggle('hide',!admin);$('entryTab').classList.toggle('hide',admin);
  if(admin){
   $('branch').disabled=false;
  }else{
