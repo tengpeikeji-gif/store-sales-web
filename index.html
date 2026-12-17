@@ -188,10 +188,10 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
  <button class="tab hide" data-v="实时" id="liveTab">各店实时</button>
  <button class="tab active" data-v="录入" id="entryTab">录入</button>
  <button class="tab" data-v="月报">月报</button>
- <button class="tab" data-v="分析">数据分析</button>
+ <button class="tab hide" data-v="分析">数据分析</button>
  <button class="tab" data-v="支出">支出分析</button>
  <button class="tab" data-v="对账">月末对账</button>
- <button class="tab" data-v="考勤">考勤</button>
+ <button class="tab hide" data-v="考勤">考勤</button>
  <button class="tab" data-v="导出">导出</button>
  <button class="tab" data-v="分店">分店</button>
  <button class="tab hide" data-v="管理" id="manageTab">管理后台</button>
@@ -315,9 +315,9 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
   <div class="metric">笔均（客单价）<strong id="rticket">—</strong></div>
   <div class="metric">最高营业日<strong id="rbest">—</strong></div>
   <div class="metric">最低营业日<strong id="rworst">—</strong></div>
-  <div class="metric">工资合计（考勤）<strong id="rwage">—</strong></div>
-  <div class="metric">净额（营业额−支出−工资）<strong id="rnet">—</strong></div>
-  <div class="metric">人工成本率<strong id="rlabor">—</strong></div>
+  <div class="metric hide">工资合计（考勤）<strong id="rwage">—</strong></div>
+  <div class="metric">净额（营业额−支出）<strong id="rnet">—</strong></div>
+  <div class="metric hide">人工成本率<strong id="rlabor">—</strong></div>
  </div>
  <p class="notice" id="rnetHint"></p>
  <div class="panel"><h3>收款项目汇总（金额 / 笔数）</h3><div id="paymentSummary" class="payment-summary"></div><div id="paymentTable" class="tablewrap" style="margin-top:12px"></div></div>
@@ -361,7 +361,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
    <div><label for="xpTo">结束日期</label><input type="date" id="xpTo"></div>
   </div>
   <div class="actions" style="margin-top:10px">
-   <button class="secondary" type="button" data-xr="month">本月</button><button class="secondary" type="button" data-xr="prev">上月</button><button class="secondary" type="button" data-xr="30">近 30 天</button><button class="secondary" type="button" data-xr="90">近 90 天</button><button class="secondary" type="button" data-xr="all">全部</button>
+   <button class="secondary" type="button" data-xr="month">本月</button><button class="secondary" type="button" data-xr="prev">上月</button><button class="secondary" type="button" data-xr="30">近 30 天</button><button class="secondary" type="button" data-xr="all">全部</button>
   </div>
   <label for="xpQ" style="margin-top:12px">查询单项支出（输入用途关键字，例如：食材、房租）</label>
   <input id="xpQ" placeholder="留空 = 全部用途；点下面的“用途排行”也可以直接查" autocomplete="off">
@@ -425,7 +425,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
    <div><label for="exFrom">开始日期</label><input type="date" id="exFrom"></div>
    <div><label for="exTo">结束日期</label><input type="date" id="exTo"></div>
   </div>
-  <div class="actions" style="margin-top:12px"><button class="secondary" type="button" data-exq="month">本月</button><button class="secondary" type="button" data-exq="last">上月</button><button class="secondary" type="button" data-exq="90">近 90 天</button><button class="secondary" type="button" data-exq="all">全部</button></div>
+  <div class="actions" style="margin-top:12px"><button class="secondary" type="button" data-exq="month">本月</button><button class="secondary" type="button" data-exq="last">上月</button><button class="secondary" type="button" data-exq="all">全部</button></div>
  </div>
  <div class="panel">
   <h3>选择要导出的内容</h3>
@@ -467,7 +467,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mint)}
   <label style="display:flex;gap:10px;align-items:center;color:var(--text);font-size:16px"><input type="checkbox" id="allowEditChk"> 允许员工（店长）修改已保存的营业记录</label>
   <p class="muted" style="margin:8px 0 0">默认关闭：店长保存某天的记录后只能查看，不能修改，也不能覆盖。管理员不受限制，随时可以修改。开启后店长可以修改自己分店的记录，处理完请记得关闭。<span class="notice" id="allowEditMsg"></span></p>
  </div>
- <div class="panel">
+ <div class="panel hide">
   <h2>成员管理</h2>
   <p class="muted">在这里手动添加员工和时薪。考勤页登记出勤时，选择姓名会自动带出时薪。</p>
   <div class="row">
@@ -1235,9 +1235,12 @@ function exportAtt(){
  rows.push(['合计','','','','','','',sum(lastAttRows,function(x){return x.hours}),sum(lastAttRows,function(x){return x.wage})]);
  download('考勤_'+$('atMonth').value+'_'+($('atFilter').value||'全部分店')+'.csv',rows);
 }
+// 2026-12-17 用户定：先只做月报，不用考勤。要恢复：改成 true，并去掉「考勤」标签和工资两格的 hide
+var USE_ATT=false;
 async function updateWages(){
  if(!currentUser||!currentProfile)return;
  var id=++wageReq,r=getFiltered(),sales=sum(r,total),exp=sum(r,function(x){return x.expense}),b=periodBounds();
+ if(!USE_ATT){$('rnet').textContent=yen(sales-exp);$('rnetHint').textContent='';return}
  var hasWageCat=r.some(function(x){return x.expenses.some(function(e){return /工资|給与|給料/.test(e.title||'')})});
  try{
   var rows=await fetchAtt(b[0],b[1],$('filter').value);
@@ -1487,9 +1490,8 @@ var EX_ITEMS=[
  {k:'pay',label:'收款项目明细',desc:'每天每店每个收款项目一行'},
  {k:'exp',label:'支出明细',desc:'每笔支出：用途、支付方式、金额'},
  {k:'week',label:'每周汇总',desc:'按周一~周日汇总营业额、天数、日均、外卖、支出'},
- {k:'month',label:'每月汇总',desc:'按月份汇总营业额、天数、日均、外卖、支出'},
- {k:'att',label:'考勤工资',desc:'出勤记录：工时、时薪、工资'}
-];
+ {k:'month',label:'每月汇总',desc:'按月份汇总营业额、天数、日均、外卖、支出'}
+].concat(USE_ATT?[{k:'att',label:'考勤工资',desc:'出勤记录：工时、时薪、工资'}]:[]);
 function exRecords(){
  var a=$('exFrom').value,z=$('exTo').value,b=$('exBranch').value;
  return records.filter(function(x){return (!a||x.date>=a)&&(!z||x.date<=z)&&(!b||x.branch===b)}).sort(byDateBranch);
@@ -1738,7 +1740,7 @@ function setLoginRole(role){
 }
 function applyRoleUI(user){
  var admin=currentProfile.role==='admin';
- $('manageTab').classList.toggle('hide',!admin);$('liveTab').classList.toggle('hide',!admin);$('entryTab').classList.toggle('hide',admin);
+ $('manageTab').classList.toggle('hide',!admin);$('entryTab').classList.toggle('hide',admin);
  if(admin){
   $('branch').disabled=false;
  }else{
@@ -1766,7 +1768,7 @@ async function sessionReady(user,expectedRole){
  resetForm();
  await loadCloud();
  fetchPos();
- if(currentProfile.role==='admin'){await adminPanel();showView('实时')}else showView('录入');
+ if(currentProfile.role==='admin'){await adminPanel();showView('月报')}else showView('录入');
 }
 async function doLogout(){
  await liveStop();
